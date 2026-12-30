@@ -26,7 +26,7 @@ function Invoke-Fake([FakeGame]$fake, [int]$method = 1, [string]$interrupt = '')
 
 try {
     Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-    $paths = @('Recognition.cs','Batch.cs','GameWindow.cs','tests\Fixture.cs') | ForEach-Object { Join-Path $root $_ }
+    $paths = @('Recognition.cs','Batch.cs','GameWindow.cs','ActiveCodes.cs','tests\Fixture.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $paths -ReferencedAssemblies System.Windows.Forms,System.Drawing
     . (Join-Path $root 'code-queue.ps1') -NoShow -UsedFile $usedPath -SentFile $sentPath
     Assert-Check ([Wwm.GameWindow]::LooksLikeGame('燕雲十六聲')) 'traditional title'
@@ -145,10 +145,12 @@ try {
     Assert-Check (!$script:running -and !$timer.Enabled -and $script:index -eq 0 -and $script:batch.Sent -eq 0) 'live timer'
     Assert-Check (($fake.Actions -join ',') -ceq 'focus,paste-OTHER123') 'timer did not confirm'
     Assert-Check (@(Get-Pending).Count -eq 1 -and @(Get-UsedCodes).Count -eq 2) 'fill did not change history'
+    . (Join-Path $root 'tests\active.ps1')
     Write-Output "$checks checks passed. No real input was sent."
 } finally {
     if ($null -ne $form) { $form.Dispose() }
     if ($null -ne $timer) { $timer.Dispose() }
+    if ($null -ne $fetchTimer) { $fetchTimer.Dispose() }
     foreach ($item in $usedPath,$sentPath) {
         if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item }
     }

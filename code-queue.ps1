@@ -1,14 +1,15 @@
 ﻿param(
     [switch]$NoShow,
     [string]$UsedFile = (Join-Path $PSScriptRoot 'used-codes.txt'),
-    [string]$SentFile = (Join-Path $PSScriptRoot 'sent-codes.txt')
+    [string]$SentFile = (Join-Path $PSScriptRoot 'sent-codes.txt'),
+    [string]$CacheFile = (Join-Path $PSScriptRoot 'active-cache.txt')
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 try {
     if (-not ('Wwm.Batch' -as [type])) {
-        $sources = @('Recognition.cs', 'GameWindow.cs', 'Batch.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+        $sources = @('Recognition.cs', 'GameWindow.cs', 'Batch.cs', 'ActiveCodes.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
         Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -Path $sources
     }
 } catch {
@@ -64,7 +65,7 @@ function Add-Sent([string]$Code) {
 [Wwm.HotkeyForm]::UseDevicePixels()
 [Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Wwm.HotkeyForm
-$form.Text = '燕雲十六聲 ｜ 兌換碼助手'
+$form.Text = '燕雲十六聲 ｜ 兌換碼助手・連線版'
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
@@ -100,15 +101,17 @@ function Add-Control($Type, $X, $Y, $W, $H, $Text) {
     $c
 }
 
-$title = Add-Control Label 18 10 190 26 '1   貼上兌換碼'
+$title = Add-Control Label 18 9 163 27 '1   匯入或貼上兌換碼'
 $title.ForeColor = $green
 $title.Font = New-Object Drawing.Font($form.Font, [Drawing.FontStyle]::Bold)
-$hint = Add-Control Label 204 10 288 26 '建議每行一組，會自動去除重複'
-$hint.TextAlign = 'MiddleRight'
-$hint.ForeColor = $muted
-$inputBox = Add-Control TextBox 18 42 474 92 ''
+$cacheBtn = Add-Control Button 185 6 117 32 '載入快取'
+$fetchBtn = Add-Control Button 310 6 182 32 '抓取 Active'
+$fetchBtn.ForeColor = [Drawing.Color]::White
+$fetchBtn.BackColor = $green
+$fetchBtn.FlatAppearance.BorderSize = 0
+$inputBox = Add-Control TextBox 18 45 474 89 ''
 $inputBox.Multiline = $true
-$inputBox.Height = Measure-Px 92
+$inputBox.Height = Measure-Px 89
 $inputBox.ScrollBars = 'Vertical'
 $inputBox.MaxLength = 0
 $skipUsed = Add-Control CheckBox 18 143 149 28 '略過已使用'
@@ -157,12 +160,16 @@ $nextBtn = Add-Control Button 302 506 190 34 '標為已使用、下一組 F8'
 $reviewBtn = Add-Control Button 18 550 159 32 '載入待核對'
 $tip = Add-Control Label 187 549 305 34 '自動送出後會先列為待核對。'
 $tip.ForeColor = $muted
-$status = Add-Control Label 18 591 474 53 '建立佇列後，請先確認清單和操作模式。'
+$status = Add-Control Label 18 591 474 53 '按「抓取 Active」從 WWM Tools 匯入並建立佇列，或自行貼上兌換碼。'
 $status.BackColor = [Drawing.Color]::FromArgb(227,238,235)
 $status.Padding = New-Object Windows.Forms.Padding((Measure-Px 8),0,(Measure-Px 8),0)
 $status.AutoEllipsis = $true
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 80
+$fetchTimer = New-Object Windows.Forms.Timer
+$fetchTimer.Interval = 160
+$script:fetch = $null
+$script:cancelFetch = $false
 $clock = New-Object Diagnostics.Stopwatch
 $script:batch = $null
 $script:running = $false
@@ -202,18 +209,26 @@ function Set-Current([int]$i, [bool]$Manual = $true) {
     else { Show-Status '佇列就緒。切回遊戲，確認位於兌換碼頁面後按 F9。' }
 }
 
-function Set-Queue([bool]$Review = $false) {
+function Set-Queue([bool]$Review = $false, [string]$ImportText = '') {
     if ($script:running) { return }
-    $script:review = $Review
-    $script:dirty = $false
     if ($Review) {
-        $script:codes = @(Get-Pending)
+        $queue = @(Get-Pending)
     } else {
-        $all = @(Get-Codes $inputBox.Text)
+        $text = if ($ImportText) { $ImportText } else { $inputBox.Text }
+        $all = @(Get-Codes $text)
         $used = @(if ($skipUsed.Checked) { Get-UsedCodes })
         $pending = @(if ($skipSent.Checked) { Get-Pending })
-        $script:codes = @($all | Where-Object { $used -cnotcontains $_ -and $pending -cnotcontains $_ })
+        $queue = @($all | Where-Object { $used -cnotcontains $_ -and $pending -cnotcontains $_ })
     }
+    if ($ImportText) {
+        $inputBox.SelectAll()
+        $inputBox.SelectedText = $ImportText
+        $inputBox.SelectionStart = 0
+        $inputBox.ScrollToCaret()
+    }
+    $script:codes = $queue
+    $script:review = $Review
+    $script:dirty = $false
     $script:index = -1
     $list.Items.Clear()
     $current.Text = ''
@@ -240,13 +255,70 @@ function Move-Previous {
     if (!$script:running -and $script:index -gt 0) { Set-Current ($script:index - 1) }
 }
 
-function Set-Running([bool]$Active) {
-    $script:running = $Active
-    foreach ($control in @($startBtn,$inputBox,$list,$prevBtn,$nextBtn,$copyBtn,$skipUsed,$skipSent,$mode,$target,$reviewBtn)) {
+function Update-Controls {
+    $active = $script:running -or $null -ne $script:fetch
+    foreach ($control in @($startBtn,$inputBox,$list,$prevBtn,$nextBtn,$copyBtn,$skipUsed,$skipSent,$mode,$target,$reviewBtn,$cacheBtn)) {
         $control.Enabled = !$Active
     }
+    $fetchBtn.Enabled = !$script:running -and !$script:cancelFetch
+    $fetchBtn.Text = if ($null -ne $script:fetch) { '取消抓取' } else { '抓取 Active' }
     $waitBox.Enabled = !$Active -and $mode.SelectedIndex -in 1,2
     $direct.Enabled = !$Active -and $mode.SelectedIndex -in 0,1,2
+}
+
+function Set-Running([bool]$Active) {
+    $script:running = $Active
+    Update-Controls
+}
+
+function Import-Active([Wwm.ActiveCodes]$Data, [bool]$Live) {
+    if ($script:running) { return }
+    Set-Queue $false ($Data.Codes -join [Environment]::NewLine)
+    $source = if ($Live) { '連線' } else { '快取' }
+    $n = $Data.Codes.Length
+    $queued = $script:codes.Count
+    $summary = "$source $($Data.Date) ｜ Active $n 組，略過 $($n-$queued) 組，佇列 $queued 組。"
+    if ($Live) {
+        try { $Data.Save($CacheFile) }
+        catch { Show-Status "$summary 快取寫入失敗。" $true; return }
+    }
+    Show-Status $summary
+}
+
+function Stop-Fetch {
+    if ($null -eq $script:fetch) { return }
+    $script:cancelFetch = $true
+    $script:fetch.Cancel()
+    Update-Controls
+    Show-Status '取消抓取中…'
+}
+
+function Start-Fetch {
+    if ($script:running) { return }
+    if ($null -ne $script:fetch) { Stop-Fetch; return }
+    try {
+        $script:fetch = [Wwm.ActiveFetch]::new()
+        Update-Controls
+        Show-Status '正在載入 wwmtools.com 的 Active 清單，按 F10 可取消。'
+        $fetchTimer.Start()
+    } catch { Show-Status $_.Exception.GetBaseException().Message $true }
+}
+
+function Update-Fetch {
+    if ($null -eq $script:fetch -or !$script:fetch.Work.IsCompleted) { return }
+    $fetchTimer.Stop()
+    $job = $script:fetch
+    $script:fetch = $null
+    try {
+        if ($script:cancelFetch) { Show-Status '已取消抓取，原清單未變。'; return }
+        if ($job.Work.IsFaulted) { throw $job.Work.Exception.GetBaseException() }
+        Import-Active $job.Work.Result $true
+    } catch {
+        Show-Status "抓取失敗，原清單未變。$($_.Exception.GetBaseException().Message)" $true
+    } finally {
+        $script:cancelFetch = $false
+        Update-Controls
+    }
 }
 
 function Stop-Batch([string]$Reason) {
@@ -325,6 +397,12 @@ function Set-Dirty {
 }
 
 $timer.Add_Tick({ Update-Batch })
+$fetchTimer.Add_Tick({ Update-Fetch })
+$fetchBtn.Add_Click({ Start-Fetch })
+$cacheBtn.Add_Click({
+    try { Import-Active ([Wwm.ActiveCodes]::Load($CacheFile)) $false }
+    catch { Show-Status '快取不存在或內容不完整，請按「抓取 Active」更新。' $true }
+})
 $inputBox.Add_TextChanged({ Set-Dirty })
 $skipUsed.Add_CheckedChanged({ Set-Dirty })
 $skipSent.Add_CheckedChanged({ Set-Dirty })
@@ -356,6 +434,10 @@ $target.Add_DropDown({
 })
 $form.add_HotkeyPressed({
     param($id)
+    if ($null -ne $script:fetch) {
+        if ($id -eq 10) { Stop-Fetch }
+        return
+    }
     switch ($id) {
         7 { Move-Previous }
         8 { Move-Next }
@@ -377,6 +459,12 @@ $form.Add_Shown({
     $inputBox.Focus() | Out-Null
 })
 $form.Add_FormClosed({
+    $fetchTimer.Stop()
+    $fetchTimer.Dispose()
+    if ($null -ne $script:fetch) {
+        $script:fetch.Cancel()
+        try { [void]$script:fetch.Work.Wait(2500) } catch {}
+    }
     $timer.Stop()
     $timer.Dispose()
     foreach ($id in 7,8,9,10) { $form.Unregister($id) }

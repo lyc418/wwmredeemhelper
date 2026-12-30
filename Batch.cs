@@ -59,7 +59,7 @@ namespace Wwm {
                 if (now > deadline) {
                     switch (step) {
                         case Step.Find: Stop("找不到兌換碼頁面，請對照說明檢查畫面。"); break;
-                        case Step.WaitBox: Stop("未看到兌換彈窗，請手動開啟彈窗後按 F9。"); break;
+                        case Step.WaitBox: Stop("未看到兌換彈窗，請手動開啟彈窗後重新開始。"); break;
                         case Step.WaitMenu: Stop("送出後未回到設定頁，請先核對遊戲提示。"); break;
                         default: Stop("未能確認文字已出現，已停在本組。請檢查輸入欄。"); break;
                     }
@@ -83,7 +83,7 @@ namespace Wwm {
                         game.Click(v.Target);
                         Wait(Step.WaitBox,now,350,5000,"已點兌換碼，等待彈窗…");
                     } else if (v.Page == Page.Dialog) {
-                        if (v.Ink > 12) { Stop("輸入欄已有文字，請清空後再按 F9。"); return; }
+                        if (v.Ink > 12) { Stop("輸入欄已有文字，請清空後再開始。"); return; }
                         field = v;
                         game.Click(v.Target);
                         Wait(Step.Focus,now,350,2500,"已點輸入欄，等待焦點…");
@@ -106,7 +106,7 @@ namespace Wwm {
                 // A failed paste must never trigger a confirmation.
                 if (!stable || Math.Min(v.Ink,last.Ink) < emptyInk + 14) return;
                 if (mode == ActionMode.Fill) {
-                    Stop("已填入本組，未送出。請自行確認，成功後按 F8。");
+                    Stop("已填入本組，未送出。請自行確認，成功後點「標為已使用」。");
                     return;
                 }
                 if (mode == ActionMode.Space) game.Space();

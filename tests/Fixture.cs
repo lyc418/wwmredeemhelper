@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using Wwm;
 
 public sealed class FakeGame : IGame {
+    public string Resolution { get { return "1920 × 1080"; } }
     public bool Active = true, AcceptPaste = true, ReturnToMenu = true, AcceptClick = true;
     public bool Focus, FailSubmit;
     public Page Current;

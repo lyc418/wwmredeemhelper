@@ -146,6 +146,7 @@ try {
     Assert-Check (($fake.Actions -join ',') -ceq 'focus,paste-OTHER123') 'timer did not confirm'
     Assert-Check (@(Get-Pending).Count -eq 1 -and @(Get-UsedCodes).Count -eq 2) 'fill did not change history'
     . (Join-Path $root 'tests\active.ps1')
+    . (Join-Path $root 'tests\buttons.ps1')
     Write-Output "$checks checks passed. No real input was sent."
 } finally {
     if ($null -ne $form) { $form.Dispose() }

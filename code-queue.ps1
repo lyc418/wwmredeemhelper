@@ -65,7 +65,7 @@ function Add-Sent([string]$Code) {
 [Wwm.HotkeyForm]::UseDevicePixels()
 [Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Wwm.HotkeyForm
-$form.Text = '燕雲十六聲 ｜ 兌換碼助手・連線版'
+$form.Text = '燕雲十六聲 ｜ 兌換碼助手・按鈕版'
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
@@ -118,9 +118,7 @@ $skipUsed = Add-Control CheckBox 18 143 149 28 '略過已使用'
 $skipSent = Add-Control CheckBox 170 143 162 28 '略過待核對'
 $skipUsed.Checked = $skipSent.Checked = $true
 $startBtn = Add-Control Button 346 140 146 34 '建立佇列'
-$startBtn.BackColor = $green
-$startBtn.ForeColor = [Drawing.Color]::White
-$startBtn.FlatAppearance.BorderSize = 0
+$startBtn.ForeColor = $green
 
 $section = Add-Control Label 18 185 130 26 '2   選擇操作'
 $section.ForeColor = $green
@@ -142,7 +140,15 @@ $target.DropDownStyle = 'DropDownList'
 $autoText = '自動比對「燕雲十六聲」或 Where Winds Meet'
 $null = $target.Items.Add($autoText)
 $target.SelectedIndex = 0
-$help = Add-Control Label 18 286 474 46 "切回遊戲的兌換碼頁面或空白彈窗，按 F9 開始。`n按 F10 停止。切換視窗也會停止。"
+$runBtn = Add-Control Button 18 289 170 43 '開始填入'
+$runBtn.Font = $title.Font
+$runBtn.FlatAppearance.BorderSize = 0
+$runBtn.BackColor = $green
+$runBtn.ForeColor = [Drawing.Color]::White
+$stopBtn = Add-Control Button 196 289 82 43 '停止'
+$stopBtn.Enabled = $false
+$stopBtn.ForeColor = [Drawing.Color]::Firebrick
+$help = Add-Control Label 290 285 202 50 "按下後倒數 5 秒並切回遊戲。`n請先開啟兌換碼頁面。"
 $help.ForeColor = $muted
 
 $positionLabel = Add-Control Label 18 342 134 34 '目前  0 / 0'
@@ -154,12 +160,12 @@ $list = Add-Control ListBox 18 382 474 115 ''
 $list.IntegralHeight = $false
 $list.Height = Measure-Px 115
 $list.HorizontalScrollbar = $true
-$prevBtn = Add-Control Button 18 506 122 34 '上一組 F7'
+$prevBtn = Add-Control Button 18 506 122 34 '上一組'
 $copyBtn = Add-Control Button 148 506 146 34 '複製目前這組'
-$nextBtn = Add-Control Button 302 506 190 34 '標為已使用、下一組 F8'
+$nextBtn = Add-Control Button 302 506 190 34 '標為已使用、下一組'
 $reviewBtn = Add-Control Button 18 550 159 32 '載入待核對'
-$tip = Add-Control Label 187 549 305 34 '自動送出後會先列為待核對。'
-$tip.ForeColor = $muted
+$keys = Add-Control CheckBox 195 549 297 34 '啟用快捷鍵 F7 至 F10（選用）'
+$keys.Checked = $false
 $status = Add-Control Label 18 591 474 53 '按「抓取 Active」從 WWM Tools 匯入並建立佇列，或自行貼上兌換碼。'
 $status.BackColor = [Drawing.Color]::FromArgb(227,238,235)
 $status.Padding = New-Object Windows.Forms.Padding((Measure-Px 8),0,(Measure-Px 8),0)
@@ -173,7 +179,10 @@ $script:cancelFetch = $false
 $clock = New-Object Diagnostics.Stopwatch
 $script:batch = $null
 $script:running = $false
-$script:autoReady = $true
+$script:counting = $false
+$script:launchTarget = $null
+$script:registeredKeys = @()
+$script:delayMs = 5000
 $script:review = $false
 $script:dirty = $false
 
@@ -186,7 +195,7 @@ function Copy-Current {
     if ($script:index -lt 0 -or $script:index -ge $script:codes.Count) { return }
     try {
         [Windows.Forms.Clipboard]::SetDataObject($script:codes[$script:index], $true, 5, 40)
-        Show-Status '已複製。手動貼上並確認成功後，按 F8 記錄。'
+        Show-Status '已複製。手動貼上並確認成功後，點「標為已使用」。'
     } catch { Show-Status '剪貼簿被占用，請按「複製目前這組」重試。' $true }
 }
 
@@ -204,9 +213,9 @@ function Set-Current([int]$i, [bool]$Manual = $true) {
     }
     $current.Text = $script:codes[$script:index]
     $list.SelectedIndex = $script:index
-    if ($script:review) { Show-Status '核對清單。請選取已兌換的碼，按 F8 加入已使用紀錄。' }
+    if ($script:review) { Show-Status '核對清單。請選取已兌換的碼，點「標為已使用」。' }
     elseif ($Manual -and $mode.SelectedIndex -eq 3) { Copy-Current }
-    else { Show-Status '佇列就緒。切回遊戲，確認位於兌換碼頁面後按 F9。' }
+    else { Show-Status '佇列就緒。請先在遊戲開啟兌換碼頁面，再回來按開始。' }
 }
 
 function Set-Queue([bool]$Review = $false, [string]$ImportText = '') {
@@ -256,11 +265,17 @@ function Move-Previous {
 }
 
 function Update-Controls {
-    $active = $script:running -or $null -ne $script:fetch
-    foreach ($control in @($startBtn,$inputBox,$list,$prevBtn,$nextBtn,$copyBtn,$skipUsed,$skipSent,$mode,$target,$reviewBtn,$cacheBtn)) {
+    $active = $script:running -or $script:counting -or $null -ne $script:fetch
+    foreach ($control in @($startBtn,$inputBox,$list,$prevBtn,$nextBtn,$copyBtn,$skipUsed,$skipSent,$mode,$target,$reviewBtn,$cacheBtn,$keys,$runBtn)) {
         $control.Enabled = !$Active
     }
-    $fetchBtn.Enabled = !$script:running -and !$script:cancelFetch
+    $runBtn.Text = if ($script:running) { '執行中' } elseif ($script:counting) { '準備中' } else {
+        @('開始填入','開始整批兌換','開始整批兌換','複製目前這組','開始辨識')[$mode.SelectedIndex]
+    }
+    $stopBtn.Text = if ($script:counting) { '取消' } else { '停止' }
+    $stopBtn.Enabled = $script:running -or $script:counting
+    $stopBtn.BackColor = if ($stopBtn.Enabled) { [Drawing.Color]::MistyRose } else { [Drawing.Color]::White }
+    $fetchBtn.Enabled = !$script:running -and !$script:counting -and !$script:cancelFetch
     $fetchBtn.Text = if ($null -ne $script:fetch) { '取消抓取' } else { '抓取 Active' }
     $waitBox.Enabled = !$Active -and $mode.SelectedIndex -in 1,2
     $direct.Enabled = !$Active -and $mode.SelectedIndex -in 0,1,2
@@ -299,7 +314,7 @@ function Start-Fetch {
     try {
         $script:fetch = [Wwm.ActiveFetch]::new()
         Update-Controls
-        Show-Status '正在載入 wwmtools.com 的 Active 清單，按 F10 可取消。'
+        Show-Status '正在載入 wwmtools.com 的 Active 清單，點「取消抓取」可中止。'
         $fetchTimer.Start()
     } catch { Show-Status $_.Exception.GetBaseException().Message $true }
 }
@@ -324,6 +339,13 @@ function Update-Fetch {
 function Stop-Batch([string]$Reason) {
     $timer.Stop()
     $clock.Stop()
+    if ($script:counting) {
+        $script:counting = $false
+        $script:launchTarget = $null
+        Update-Controls
+        Show-Status '已取消倒數，沒有輸入或送出兌換碼。'
+        return
+    }
     if ($script:running) {
         $script:batch.Stop($Reason)
         Set-Running $false
@@ -345,30 +367,88 @@ function Show-Detection([Wwm.View]$View, [string]$Resolution) {
     }
 }
 
-function Start-Batch {
-    if ($script:running) { Stop-Batch '已手動停止。'; return }
+function Assert-Ready {
+    if ($mode.SelectedIndex -eq 4) { return }
+    if ($script:review) { throw '目前為核對清單。請按「建立佇列」再開始。' }
+    if ($script:dirty) { throw '輸入或略過選項已更動，請重新建立佇列。' }
+    if ($script:index -lt 0 -or $script:index -ge $script:codes.Count) { throw '沒有待處理的項目。請先抓取 Active、載入快取或建立佇列。' }
+}
+
+function Get-LaunchWindow {
+    if ($target.SelectedIndex -gt 0) { return $target.SelectedItem }
+    return [Wwm.GameWindow]::PickGame([Wwm.GameWindow]::Choices())
+}
+
+function Request-GameFocus($Window) {
+    return [Wwm.GameWindow]::TryFocus($Window)
+}
+
+function Open-GameClient($Window) {
+    $client = [Wwm.GameWindow]::new($Window)
+    $client.DirectInput = $direct.Checked
+    return $client
+}
+
+function Start-Batch($Window) {
     try {
-        if (!$script:autoReady) { throw 'F9 或 F10 被占用，請排除衝突後重開工具。' }
-        $selected = if ($target.SelectedIndex -gt 0) { $target.SelectedItem } else { $null }
+        Assert-Ready
+        if ($mode.SelectedIndex -eq 3) { Copy-Current; return }
+        $game = Open-GameClient $Window
         if ($mode.SelectedIndex -eq 4) {
-            $game = [Wwm.GameWindow]::new($selected)
             Show-Detection $game.Observe() $game.Resolution
             return
         }
-        if ($script:review) { throw '目前為核對清單。請按「建立佇列」再開始。' }
-        if ($script:dirty) { throw '輸入或略過選項已更動，請重新建立佇列。' }
-        if ($script:index -lt 0 -or $script:index -ge $script:codes.Count) { throw '沒有待處理的項目。請先建立佇列。' }
-        if ($mode.SelectedIndex -eq 3) { Copy-Current; return }
-        $game = [Wwm.GameWindow]::new($selected)
-        $game.DirectInput = $direct.Checked
         $script:batch = [Wwm.Batch]::new($game,[string[]]$script:codes,$script:index,[Wwm.ActionMode]$mode.SelectedIndex,([int]$waitBox.Value * 1000))
         Set-Running $true
         $clock.Restart()
         $timer.Start()
-        Show-Status '處理中，按 F10 隨時停止。'
+        Show-Status '處理中，切離遊戲或按「停止」即可中止。'
     } catch {
         Show-Status $_.Exception.GetBaseException().Message $true
         if (!$NoShow) { [System.Media.SystemSounds]::Hand.Play() }
+    }
+}
+
+function Update-Countdown([long]$Now = $clock.ElapsedMilliseconds) {
+    if (!$script:counting) { return }
+    if ($Now -lt $script:delayMs) {
+        $left = [Math]::Ceiling(($script:delayMs - $Now) / 1000.0)
+        $runBtn.Text = "$left 秒後開始"
+        Show-Status "$left 秒後開始。$script:focusHint"
+        return
+    }
+    $window = $script:launchTarget
+    $script:launchTarget = $null
+    $script:counting = $false
+    $timer.Stop()
+    $clock.Stop()
+    Update-Controls
+    if ($Now -gt $script:delayMs + 2000) {
+        Show-Status '倒數中斷太久，已取消。請重新開始。' $true
+        return
+    }
+    Start-Batch $window
+}
+
+function Start-FromButton {
+    if ($script:running -or $script:counting -or $null -ne $script:fetch) { return }
+    try {
+        Assert-Ready
+        if ($mode.SelectedIndex -eq 3) { Copy-Current; return }
+        $window = Get-LaunchWindow
+        $focused = Request-GameFocus $window
+        $script:focusHint = if ($focused) { '請讓遊戲留在前景。需要中止時，切回工具按「取消」。' }
+                            else { '未能自動切換，請手動切回遊戲並放開滑鼠和 Alt 鍵。' }
+        $script:launchTarget = $window
+        $script:counting = $true
+        Update-Controls
+        $clock.Restart()
+        Update-Countdown 0
+        $timer.Start()
+    } catch {
+        $reason = $_.Exception.GetBaseException().Message
+        if ($script:counting) { Stop-Batch '已取消' }
+        Show-Status $reason $true
     }
 }
 
@@ -396,7 +476,9 @@ function Set-Dirty {
     }
 }
 
-$timer.Add_Tick({ Update-Batch })
+$timer.Add_Tick({ if ($script:counting) { Update-Countdown } else { Update-Batch } })
+$runBtn.Add_Click({ Start-FromButton })
+$stopBtn.Add_Click({ Stop-Batch '已手動停止。請確認遊戲狀態後再繼續。' })
 $fetchTimer.Add_Tick({ Update-Fetch })
 $fetchBtn.Add_Click({ Start-Fetch })
 $cacheBtn.Add_Click({
@@ -413,12 +495,15 @@ $prevBtn.Add_Click({ Move-Previous })
 $copyBtn.Add_Click({ Copy-Current })
 $list.Add_Click({ if (!$script:running -and $list.SelectedIndex -ge 0) { Set-Current $list.SelectedIndex } })
 $mode.Add_SelectedIndexChanged({
-    $waitBox.Enabled = $mode.SelectedIndex -in 1,2
-    $direct.Enabled = $mode.SelectedIndex -in 0,1,2
-    if ($mode.SelectedIndex -eq 3) { Copy-Current }
-    elseif ($mode.SelectedIndex -eq 4) { Show-Status '在遊戲內按 F9，切回來查看辨識結果。不需要建立佇列。' }
+    Update-Controls
+    $help.Text = "按下後倒數 5 秒並切回遊戲。`n請先開啟兌換碼頁面。"
+    if ($mode.SelectedIndex -eq 3) {
+        $help.Text = "手動模式只複製兌換碼。`n不會切換視窗。"
+        Copy-Current
+    }
+    elseif ($mode.SelectedIndex -eq 4) { Show-Status '點「開始辨識」，倒數後切回工具查看結果。不需要建立佇列。' }
     elseif ($mode.SelectedIndex -eq 0) { Show-Status '只填一組，請自行確認送出。' }
-    else { Show-Status '整批模式會自動送出，請檢查清單。按 F10 可停止。' }
+    else { Show-Status '整批模式會自動送出，請先檢查清單。切離遊戲可停止。' }
 })
 $target.Add_DropDown({
     $old = $target.SelectedItem
@@ -434,28 +519,41 @@ $target.Add_DropDown({
 })
 $form.add_HotkeyPressed({
     param($id)
+    if ($id -notin $script:registeredKeys) { return }
     if ($null -ne $script:fetch) {
         if ($id -eq 10) { Stop-Fetch }
+        return
+    }
+    if ($script:counting -or $script:running) {
+        if ($id -eq 10) { Stop-Batch '已按 F10 停止。請核對畫面後再繼續。' }
         return
     }
     switch ($id) {
         7 { Move-Previous }
         8 { Move-Next }
-        9 { Start-Batch }
-        10 { Stop-Batch '已按 F10 停止。請核對畫面後再繼續。' }
+        9 {
+            $selected = if ($target.SelectedIndex -gt 0) { $target.SelectedItem } else { $null }
+            Start-Batch $selected
+        }
     }
 })
-$form.Add_Shown({
+$keys.Add_CheckedChanged({
+    foreach ($id in $script:registeredKeys) { $form.Unregister($id) }
+    $script:registeredKeys = @()
+    if (!$keys.Checked) {
+        Show-Status '已停用全域快捷鍵，所有功能都可使用按鈕操作。'
+        return
+    }
     $failed = @()
     foreach ($id in 7,8,9,10) {
-        if (!$form.Register($id,[Windows.Forms.Keys]("F$id"))) { $failed += "F$id" }
+        if ($form.Register($id,[Windows.Forms.Keys]("F$id"))) { $script:registeredKeys += $id }
+        else { $failed += "F$id" }
     }
     if ($failed.Count) {
-        $script:autoReady = !('F9' -in $failed -or 'F10' -in $failed)
-        $effect = if ($script:autoReady) { '請使用視窗中的按鈕。' } else { '自動模式已停用。排除衝突後請重開工具。' }
-        $help.Text = "快速鍵 $($failed -join ' / ') 已被占用。$effect"
-        $help.ForeColor = [Drawing.Color]::Firebrick
-    }
+        Show-Status "快速鍵 $($failed -join ' / ') 無法使用。開始與停止按鈕仍可正常操作。" $true
+    } else { Show-Status 'F7 上一組，F8 標為已使用，F9 立即開始，F10 停止。' }
+})
+$form.Add_Shown({
     $inputBox.Focus() | Out-Null
 })
 $form.Add_FormClosed({
@@ -467,7 +565,7 @@ $form.Add_FormClosed({
     }
     $timer.Stop()
     $timer.Dispose()
-    foreach ($id in 7,8,9,10) { $form.Unregister($id) }
+    foreach ($id in $script:registeredKeys) { $form.Unregister($id) }
 })
 
 if (!$NoShow) {

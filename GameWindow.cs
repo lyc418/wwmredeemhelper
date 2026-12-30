@@ -60,6 +60,7 @@ namespace Wwm {
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int size);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect r);
         [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point p);
@@ -102,12 +103,32 @@ namespace Wwm {
             return Regex.IsMatch(title.Trim(), @"^(?:燕[雲云]十六[聲声]|Where\s*Winds\s*Meet)(?:$|[\s\(\[（\-–—:：])", RegexOptions.IgnoreCase);
         }
 
+        public static TargetWindow PickGame(TargetWindow[] choices) {
+            TargetWindow match = null;
+            foreach (TargetWindow window in choices) {
+                // Only switch automatically on an exact title. A browser may show a similar name.
+                if (!Regex.IsMatch(window.Title.Trim(), @"^(?:燕[雲云]十六[聲声]|Where\s*Winds\s*Meet)$", RegexOptions.IgnoreCase)) continue;
+                if (match != null) throw new InvalidOperationException("找到多個遊戲視窗，請從「遊戲視窗」指定一個。");
+                match = window;
+            }
+            if (match == null) throw new InvalidOperationException("未找到符合標題的遊戲，請先開啟遊戲或從「遊戲視窗」手動指定。");
+            return match;
+        }
+
+        public static bool TryFocus(TargetWindow selected) {
+            TargetWindow live = Describe(selected.Handle);
+            if (live.Pid == 0 || live.Pid != selected.Pid || !IsWindowVisible(live.Handle) ||
+                live.Pid == (uint)Process.GetCurrentProcess().Id)
+                throw new InvalidOperationException("所選視窗已關閉或重開，請重新選取遊戲視窗。");
+            return !IsIconic(live.Handle) && SetForegroundWindow(live.Handle);
+        }
+
         public GameWindow(TargetWindow selected) {
             target = Describe(GetForegroundWindow());
             if (target.Pid == 0 || target.Pid == (uint)Process.GetCurrentProcess().Id ||
                 (selected == null ? !LooksLikeGame(target.Title) :
                 (selected.Handle != target.Handle || selected.Pid != target.Pid)))
-                throw new InvalidOperationException("請切到遊戲再按 F9。標題不同時，請先從清單指定遊戲視窗。");
+                throw new InvalidOperationException("遊戲不在前景，未執行。請確認選對遊戲視窗，倒數結束前切回遊戲。");
             area = Client();
             if (area.Width < 800 || area.Height < 450)
                 throw new InvalidOperationException("遊戲視窗太小，請放大後重試。");

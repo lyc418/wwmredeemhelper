@@ -28,7 +28,10 @@ try {
     Add-Type -AssemblyName System.Windows.Forms,System.Drawing
     $paths = @('Recognition.cs','Batch.cs','GameWindow.cs','ActiveCodes.cs','tests\Fixture.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $paths -ReferencedAssemblies System.Windows.Forms,System.Drawing
-    . (Join-Path $root 'code-queue.ps1') -NoShow -UsedFile $usedPath -SentFile $sentPath
+    . (Join-Path $root 'wwmredeemhelper.ps1') -NoShow -UsedFile $usedPath -SentFile $sentPath -CacheFile (Join-Path $path 'active-cache.txt')
+    $launcher = Get-Content -LiteralPath (Join-Path $root 'start.cmd') -Raw
+    Assert-Check ($launcher.Contains('%~dp0wwmredeemhelper.ps1')) 'relative launcher path'
+    Assert-Check ($form.Text.StartsWith('wwmredeemhelper')) 'project name in title'
     Assert-Check ([Wwm.GameWindow]::LooksLikeGame('燕雲十六聲')) 'traditional title'
     Assert-Check ([Wwm.GameWindow]::LooksLikeGame('燕云十六声')) 'simplified title'
     Assert-Check ([Wwm.GameWindow]::LooksLikeGame('Where Winds Meet')) 'English title'

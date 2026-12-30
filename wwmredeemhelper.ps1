@@ -6,6 +6,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+$SeedFile = Join-Path $PSScriptRoot 'data\active-seed.txt'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 try {
     if (-not ('Wwm.Batch' -as [type])) {
@@ -65,7 +66,7 @@ function Add-Sent([string]$Code) {
 [Wwm.HotkeyForm]::UseDevicePixels()
 [Windows.Forms.Application]::EnableVisualStyles()
 $form = New-Object Wwm.HotkeyForm
-$form.Text = '燕雲十六聲 ｜ 兌換碼助手・按鈕版'
+$form.Text = 'wwmredeemhelper ｜ 燕雲十六聲兌換碼助手'
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedSingle'
 $form.MaximizeBox = $false
@@ -286,6 +287,13 @@ function Set-Running([bool]$Active) {
     Update-Controls
 }
 
+function Get-ActiveCache {
+    if (Test-Path -LiteralPath $CacheFile -PathType Leaf) {
+        return [Wwm.ActiveCodes]::Load($CacheFile)
+    }
+    return [Wwm.ActiveCodes]::Load($SeedFile)
+}
+
 function Import-Active([Wwm.ActiveCodes]$Data, [bool]$Live) {
     if ($script:running) { return }
     Set-Queue $false ($Data.Codes -join [Environment]::NewLine)
@@ -482,7 +490,7 @@ $stopBtn.Add_Click({ Stop-Batch '已手動停止。請確認遊戲狀態後再�
 $fetchTimer.Add_Tick({ Update-Fetch })
 $fetchBtn.Add_Click({ Start-Fetch })
 $cacheBtn.Add_Click({
-    try { Import-Active ([Wwm.ActiveCodes]::Load($CacheFile)) $false }
+    try { Import-Active (Get-ActiveCache) $false }
     catch { Show-Status '快取不存在或內容不完整，請按「抓取 Active」更新。' $true }
 })
 $inputBox.Add_TextChanged({ Set-Dirty })
@@ -572,4 +580,3 @@ if (!$NoShow) {
     try { [void]$form.ShowDialog() }
     finally { $form.Dispose() }
 }
-

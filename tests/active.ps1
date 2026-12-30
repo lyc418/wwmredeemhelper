@@ -33,7 +33,9 @@ foreach ($bad in @(
     Assert-Check $failed 'reject invalid source'
 }
 
-$full = [Wwm.ActiveCodes]::Load((Join-Path $root 'active-cache.txt'))
+$full = [Wwm.ActiveCodes]::Load((Join-Path $root 'data\active-seed.txt'))
+Assert-Check (!(Test-Path -LiteralPath $CacheFile)) 'no download required for a clean checkout'
+Assert-Check (((Get-ActiveCache).Codes -join ',') -ceq ($full.Codes -join ',')) 'bundled seed loads without local cache'
 $fromHtml = [Wwm.ActiveCodes]::Parse((New-ActiveFixture $full.Codes))
 Assert-Check (($fromHtml.Codes -join ',') -ceq ($full.Codes -join ',')) 'all cached values in order'
 $cacheCopy=Join-Path $path 'active-test.txt'
@@ -43,6 +45,7 @@ try {
     $skipUsed.Checked=$true
     $mode.SelectedIndex=0
     $import.Save($cacheCopy)
+    Assert-Check (((Get-ActiveCache).Codes -join ',') -ceq ($import.Codes -join ',')) 'downloaded cache takes precedence'
     $full.Save($cacheCopy)
     $loaded = [Wwm.ActiveCodes]::Load($cacheCopy)
     Assert-Check (($full.Codes -join ',') -ceq ($loaded.Codes -join ',')) 'cache replace and reload'
@@ -71,7 +74,7 @@ try {
     Assert-Check ($script:codes.Count -eq 4 -and $status.Text -like '快取*' -and !$script:dirty) 'cache action without filters'
     Add-Content -LiteralPath $cacheCopy -Value 'EXTRA' -Encoding UTF8
     $failed=$false
-    try { [void][Wwm.ActiveCodes]::Load($cacheCopy) } catch { $failed=$true }
+    try { [void](Get-ActiveCache) } catch { $failed=$true }
     Assert-Check $failed 'reject damaged cache'
 } finally {
     if (Test-Path -LiteralPath $cacheCopy) { Remove-Item -LiteralPath $cacheCopy }

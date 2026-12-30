@@ -92,3 +92,34 @@ while (($script:counting -or $script:running) -and $elapsed.ElapsedMilliseconds 
 }
 Assert-Check ($elapsed.ElapsedMilliseconds -ge 5000 -and !$script:counting -and !$script:running -and !$timer.Enabled) 'actual countdown timer'
 Assert-Check (($script:mockGame.Actions -join ',') -eq 'focus,paste-SINGLE123' -and $runBtn.Enabled -and !$stopBtn.Enabled) 'button fill only'
+
+# Simulate the original interruption and a fresh import using the same pending file.
+$skipSent.Checked=$true
+$skipUsed.Checked=$true
+$mode.SelectedIndex=2
+$inputBox.Text=($nine -join [Environment]::NewLine)
+Invoke-TestButton $startBtn
+$script:mockGame=[FakeGame]::new()
+$script:mockGame.Current='Settings'
+Invoke-TestButton $runBtn
+Update-Countdown 5000
+for ($t=0; $script:running -and $t -lt 35000; $t+=80) {
+    $script:mockGame.ReturnToMenu=$script:batch.Sent -ne 1
+    $script:mockGame.AcceptCancel=$false
+    Update-Batch $t
+}
+Assert-Check (!$script:running -and $status.Text -like '*送出 2 組，剩 7 組*Esc 1 次*') 'stalled after one Esc with totals'
+Invoke-TestButton $startBtn
+Assert-Check ($script:codes.Count -eq 7 -and $current.Text -eq 'CODE3') 'rebuild skips exactly two pending entries'
+$script:mockGame=[FakeGame]::new()
+$script:mockGame.Current='Settings'
+Invoke-TestButton $runBtn
+Update-Countdown 5000
+for ($t=0; $script:running -and $t -lt 65000; $t+=80) {
+    $script:mockGame.ReturnToMenu=$script:batch.Sent -ne 1
+    Update-Batch $t
+}
+Assert-Check (!$script:running -and $status.Text -like '*送出 7 組，剩 0 組*Esc 1 次*') 'click mode resumes and recovers'
+Assert-Check ((@((Get-Pending) | Where-Object {$_ -like 'CODE*'}) -join ',') -ceq ($nine -join ',')) 'each sent code pending exactly once'
+$records=Get-Content -LiteralPath $script:diagnosticPath -Raw -Encoding UTF8
+Assert-Check ($records -like '*batch Esc after item=2*phase=AfterCancel page=Dialog sent=2 remaining=7 esc=1*' -and $records -notmatch 'CODE[1-9]|HELLO[12]') 'batch log includes phase and counts only'

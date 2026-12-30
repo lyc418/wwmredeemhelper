@@ -227,5 +227,12 @@ namespace Wwm {
         }
 
         public void Space() { Send(Stroke(Keys.Space,false),Stroke(Keys.Space,true)); }
+
+        public bool CancelUnchangedDialog(View submitted) {
+            // The result may have arrived between timer ticks. Check again immediately before Esc.
+            if (!Observe().SameEntry(submitted)) return false;
+            Send(Stroke(Keys.Escape,false),Stroke(Keys.Escape,true));
+            return true;
+        }
     }
 }

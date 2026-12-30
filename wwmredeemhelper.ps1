@@ -21,6 +21,20 @@ try {
 
 $script:codes = @()
 $script:index = -1
+$script:diagnosticPath = if (!$NoShow) { Join-Path $PSScriptRoot 'diagnostics.log' }
+
+function Write-Diagnostic([string]$Event) {
+    if (!$script:diagnosticPath) { return }
+    try {
+        $file = [IO.FileInfo]::new($script:diagnosticPath)
+        $line = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Event" + [Environment]::NewLine
+        if ($file.Exists -and $file.Length -ge 128KB) {
+            [IO.File]::WriteAllText($file.FullName,$line,[Text.Encoding]::UTF8)
+        } else {
+            [IO.File]::AppendAllText($file.FullName,$line,[Text.Encoding]::UTF8)
+        }
+    } catch { } # An unwritable log must never interrupt a batch.
+}
 
 # 從貼上的文字抓兌換碼：整行都是碼就全拿；夾雜說明文字的行只看第一個詞。
 function Get-Codes([string]$Text) {
@@ -301,9 +315,14 @@ function Import-Active([Wwm.ActiveCodes]$Data, [bool]$Live) {
     $n = $Data.Codes.Length
     $queued = $script:codes.Count
     $summary = "$source $($Data.Date) ｜ Active $n 組，略過 $($n-$queued) 組，佇列 $queued 組。"
+    Write-Diagnostic "import $summary"
     if ($Live) {
         try { $Data.Save($CacheFile) }
-        catch { Show-Status "$summary 快取寫入失敗。" $true; return }
+        catch {
+            Write-Diagnostic "cache write failed $($_.Exception.GetBaseException().GetType().Name)"
+            Show-Status "$summary 快取寫入失敗。" $true
+            return
+        }
     }
     Show-Status $summary
 }
@@ -328,23 +347,49 @@ function Start-Fetch {
 }
 
 function Update-Fetch {
-    if ($null -eq $script:fetch -or !$script:fetch.Work.IsCompleted) { return }
+    if ($null -eq $script:fetch) { return }
+    if (!$script:fetch.Work.IsCompleted) {
+        if (!$script:cancelFetch -and $script:fetch.Progress) { Show-Status $script:fetch.Progress }
+        return
+    }
     $fetchTimer.Stop()
     $job = $script:fetch
     $script:fetch = $null
     try {
-        if ($script:cancelFetch) { Show-Status '已取消抓取，原清單未變。'; return }
-        if ($job.Work.IsFaulted) { throw $job.Work.Exception.GetBaseException() }
+        if ($script:cancelFetch) {
+            Write-Diagnostic 'fetch cancelled'
+            Show-Status '已取消抓取，原清單未變。'
+            return
+        }
+        if ($job.Work.IsFaulted) {
+            $problem = $job.Work.Exception.GetBaseException()
+            Write-Diagnostic "fetch failed $($problem.GetType().Name) $($job.Details)"
+            # Only fill a pristine form. A manual list, review or partially run queue always takes precedence.
+            if (!$inputBox.TextLength -and !$script:codes.Count -and !$script:review -and $mode.SelectedIndex -ne 3) {
+                try {
+                    $fallback = Get-ActiveCache
+                    Import-Active $fallback $false
+                    Show-Status "抓取失敗，已改用$($status.Text) 詳見 diagnostics.log。" $true
+                    return
+                } catch {
+                    Write-Diagnostic "fallback failed $($_.Exception.GetBaseException().GetType().Name)"
+                }
+            }
+            Show-Status "抓取失敗，保留原清單。可按「載入快取」。$($problem.Message)" $true
+            return
+        }
+        Write-Diagnostic "fetch complete $($job.Details)"
         Import-Active $job.Work.Result $true
     } catch {
-        Show-Status "抓取失敗，原清單未變。$($_.Exception.GetBaseException().Message)" $true
+        Write-Diagnostic "import failed $($_.Exception.GetBaseException().GetType().Name)"
+        Show-Status "匯入失敗。$($_.Exception.GetBaseException().Message)" $true
     } finally {
         $script:cancelFetch = $false
         Update-Controls
     }
 }
 
-function Stop-Batch([string]$Reason) {
+function Stop-Batch([string]$Reason, [string]$LogReason = $Reason) {
     $timer.Stop()
     $clock.Stop()
     if ($script:counting) {
@@ -358,7 +403,10 @@ function Stop-Batch([string]$Reason) {
         $script:batch.Stop($Reason)
         Set-Running $false
         $count = $script:batch.Sent
-        if ($count -gt 0) { $Reason += "  本輪送出 $count 組。" }
+        $left = $script:codes.Count - $script:batch.Position
+        $escapes = $script:batch.CancelledDialogs
+        Write-Diagnostic "batch stop phase=$($script:batch.Phase) page=$($script:batch.LastPage) sent=$count remaining=$left esc=$escapes $LogReason"
+        if ($count -gt 0) { $Reason += " 本輪送出 $count 組，剩 $left 組，按 Esc $escapes 次。" }
         Show-Status $Reason
         if (!$NoShow) { [System.Media.SystemSounds]::Asterisk.Play() }
     }
@@ -407,6 +455,7 @@ function Start-Batch($Window) {
             return
         }
         $script:batch = [Wwm.Batch]::new($game,[string[]]$script:codes,$script:index,[Wwm.ActionMode]$mode.SelectedIndex,([int]$waitBox.Value * 1000))
+        Write-Diagnostic "batch start mode=$($mode.SelectedIndex) remaining=$($script:codes.Count-$script:index) interval=$($waitBox.Value)"
         Set-Running $true
         $clock.Restart()
         $timer.Start()
@@ -464,7 +513,11 @@ function Update-Batch([long]$Now = $clock.ElapsedMilliseconds) {
     if (!$script:running) { return }
     try {
         $before = $script:batch.Position
+        $escapes = $script:batch.CancelledDialogs
         $script:batch.Tick($Now)
+        if ($script:batch.CancelledDialogs -gt $escapes) {
+            Write-Diagnostic "batch Esc after item=$($script:batch.Position) page=$($script:batch.LastPage)"
+        }
         if ($script:batch.Position -gt $before) {
             $sentCode = $script:codes[$before]
             Set-Current $script:batch.Position $false
@@ -473,7 +526,7 @@ function Update-Batch([long]$Now = $clock.ElapsedMilliseconds) {
         if (!$script:batch.Running) { Stop-Batch $script:batch.Message }
         else { Show-Status $script:batch.Message }
     } catch {
-        Stop-Batch "已停止，請核對本組與紀錄檔。$($_.Exception.GetBaseException().Message)"
+        Stop-Batch "已停止，請核對本組與紀錄檔。$($_.Exception.GetBaseException().Message)" "update error $($_.Exception.GetBaseException().GetType().Name)"
     }
 }
 

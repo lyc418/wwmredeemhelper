@@ -3,10 +3,29 @@ using System.Drawing;
 using System.Collections.Generic;
 using Wwm;
 
+public sealed class FakeFetch {
+    public List<string> Browsers = new List<string>();
+    public string Progress, Details;
+    public bool CancelAfterFirst;
+
+    public ActiveCodes Run(string[] browsers, string first, string second) {
+        return ActiveFetch.RunAttempts(browsers,
+            (browser, attempt) => {
+                Browsers.Add(browser);
+                string html = attempt == 1 ? first : second;
+                if (html == "timeout") throw new TimeoutException();
+                return html;
+            },
+            () => CancelAfterFirst && Browsers.Count > 0,
+            message => Progress = message, details => Details = details);
+    }
+}
+
 public sealed class FakeGame : IGame {
     public string Resolution { get { return "1920 × 1080"; } }
     public bool Active = true, AcceptPaste = true, ReturnToMenu = true, AcceptClick = true;
     public bool Focus, FailSubmit;
+    public bool AcceptCancel = true, ChangeBeforeCancel;
     public Page Current;
     public List<string> Actions = new List<string>();
     public string Text = "";
@@ -15,8 +34,12 @@ public sealed class FakeGame : IGame {
         if (!Active) throw new InvalidOperationException("lost focus");
     }
     public View Observe() {
+        ushort[] data = new ushort[326];
+        for (int i = 0; i < Text.Length && i < 64; i++) {
+            for (int x = 0; x < 5; x++) data[i * 5 + x] = Text[i];
+        }
         return new View { Page = Current, Target = Current == Page.Settings ? new Point(1105,348) : new Point(1034,585),
-                          Confirm = new Point(1136,755), Ink = Text.Length * 10 };
+                          Confirm = new Point(1136,755), Ink = Text.Length * 10, Strokes = data };
     }
     public void Click(Point p) {
         Guard();
@@ -37,6 +60,14 @@ public sealed class FakeGame : IGame {
         if (AcceptPaste) Text = code;
     }
     public void Space() { Submit("space"); }
+    public bool CancelUnchangedDialog(View submitted) {
+        Guard();
+        if (ChangeBeforeCancel) { Current = Page.Settings; Text = ""; Focus = false; }
+        if (!Observe().SameEntry(submitted)) return false;
+        Actions.Add("esc");
+        if (AcceptCancel) { Text = ""; Current = Page.Settings; Focus = false; }
+        return true;
+    }
     void Submit(string method) {
         Guard();
         if (FailSubmit) throw new InvalidOperationException("blocked");

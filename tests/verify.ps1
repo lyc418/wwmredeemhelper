@@ -4,6 +4,7 @@ $path = Join-Path ([IO.Path]::GetTempPath()) ('wwm-check-' + [Guid]::NewGuid().T
 [void](New-Item -ItemType Directory -Path $path)
 $usedPath = Join-Path $path 'used.txt'
 $sentPath = Join-Path $path 'sent.txt'
+$logPath = Join-Path $path 'diagnostics.log'
 $checks = 0
 function Assert-Check([bool]$ok, [string]$what) {
     if (!$ok) { throw "FAIL $what" }
@@ -29,6 +30,7 @@ try {
     $paths = @('Recognition.cs','Batch.cs','GameWindow.cs','ActiveCodes.cs','tests\Fixture.cs') | ForEach-Object { Join-Path $root $_ }
     Add-Type -Path $paths -ReferencedAssemblies System.Windows.Forms,System.Drawing
     . (Join-Path $root 'wwmredeemhelper.ps1') -NoShow -UsedFile $usedPath -SentFile $sentPath -CacheFile (Join-Path $path 'active-cache.txt')
+    $script:diagnosticPath = $logPath
     $launcher = Get-Content -LiteralPath (Join-Path $root 'start.cmd') -Raw
     Assert-Check ($launcher.Contains('%~dp0wwmredeemhelper.ps1')) 'relative launcher path'
     Assert-Check ($form.Text.StartsWith('wwmredeemhelper')) 'project name in title'
@@ -94,8 +96,10 @@ try {
     $fake = [FakeGame]::new()
     $fake.Current = 'Dialog'
     $fake.ReturnToMenu = $false
+    $fake.AcceptCancel = $false
     $b = Invoke-Fake $fake
-    Assert-Check ($b.Position -eq 1 -and $b.Sent -eq 1 -and $fake.Actions.Count -eq 3) 'no double-submit'
+    Assert-Check ($b.Position -eq 1 -and $b.Sent -eq 1 -and ($fake.Actions -join ',') -eq 'focus,paste-TEST1,space,esc') 'unresponsive dialog gets only one Esc and no double-submit'
+    . (Join-Path $root 'tests\recovery.ps1')
 
     $inputBox.Text = "TEST1 TEST2 TEST1" + [Environment]::NewLine + '3. TEST3 其他說明'
     Add-UsedCode 'TEST3'
@@ -110,6 +114,7 @@ try {
     Set-Running $true
     for ($t=0; $script:running -and $t -lt 20000; $t+=80) { Update-Batch $t }
     Assert-Check (!$script:running -and $script:index -eq 2 -and $startBtn.Enabled) "end queue $($status.Text)"
+    Assert-Check ($status.Text -like '*本輪送出 2 組，剩 0 組*') 'show sent and remaining totals'
     Assert-Check (@(Get-Pending).Count -eq 2 -and @(Get-UsedCodes).Count -eq 1) 'sent not used'
     Set-Queue
     Assert-Check ($list.Items.Count -eq 0) 'skip pending'
@@ -155,7 +160,7 @@ try {
     if ($null -ne $form) { $form.Dispose() }
     if ($null -ne $timer) { $timer.Dispose() }
     if ($null -ne $fetchTimer) { $fetchTimer.Dispose() }
-    foreach ($item in $usedPath,$sentPath) {
+    foreach ($item in $usedPath,$sentPath,$logPath) {
         if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item }
     }
     Remove-Item -LiteralPath $path

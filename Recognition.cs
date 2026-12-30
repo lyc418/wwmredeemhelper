@@ -8,11 +8,23 @@ namespace Wwm {
         public Page Page;
         public Point Target, Confirm;
         public int Ink;
+        internal ushort[] Strokes;
 
         public bool Matches(View other) {
             return other != null && Page == other.Page &&
                 Math.Abs(Target.X - other.Target.X) <= 5 &&
                 Math.Abs(Target.Y - other.Target.Y) <= 5;
+        }
+
+        // Compare bright text strokes, tolerating a blinking caret. Never treat missing samples as a match.
+        public bool SameEntry(View other) {
+            if (!Matches(other) || Page != Page.Dialog || Ink <= 12 || other.Ink <= 12 ||
+                Math.Abs(Ink - other.Ink) > 6 || Strokes == null || other.Strokes == null ||
+                Strokes.Length == 0 || Strokes.Length != other.Strokes.Length) return false;
+            int changed = 0;
+            for (int i = 0; i < Strokes.Length; i++)
+                if (Strokes[i] != other.Strokes[i] && ++changed > 3) return false;
+            return true;
         }
     }
 
@@ -74,19 +86,21 @@ namespace Wwm {
             }
 
             // Count columns containing bright strokes, ignoring the faint placeholder and caret.
-            public int TextInk() {
-                int count = 0;
+            public View Dialog() {
+                View view = new View { Page = Page.Dialog, Target = At(1034,585),
+                    Confirm = At(1136,755), Strokes = new ushort[326] };
                 for (int x = 704; x <= 1354; x += 2) {
-                    int pixels = 0;
+                    int bits = 0;
                     int bg = (Light(x,565) + Light(x,605)) / 2;
                     for (int y = 572; y <= 598; y += 2) {
-                        if (Light(x,y) > bg + 52 && ++pixels >= 2) {
-                            count += 2;
-                            break;
-                        }
+                        if (Light(x,y) > bg + 52) bits |= 1 << ((y-572)/2);
+                    }
+                    if ((bits & (bits - 1)) != 0) {
+                        view.Strokes[(x-704)/2] = (ushort)bits;
+                        view.Ink += 2;
                     }
                 }
-                return count;
+                return view;
             }
         }
 
@@ -98,8 +112,7 @@ namespace Wwm {
             foreach (double s in scales) {
                 double left = bmp.Width / 2.0 - 1024 * s, top = bmp.Height / 2.0 - 576 * s;
                 Samples m = new Samples(bmp,s,left,top);
-                if (m.Modal()) return new View { Page = Page.Dialog, Target = m.At(1034,585),
-                    Confirm = m.At(1136,755), Ink = m.TextInk() };
+                if (m.Modal()) return m.Dialog();
                 // Game layouts may anchor the settings rows to the top left or the center.
                 foreach (Samples a in new Samples[] { m, new Samples(bmp,s,0,0), new Samples(bmp,s,left,0), new Samples(bmp,s,0,top) }) {
                     if (a.Menu()) return new View { Page = Page.Settings, Target = a.At(1105,348) };

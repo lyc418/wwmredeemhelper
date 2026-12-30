@@ -2,9 +2,7 @@
 $root = Split-Path -Parent $PSScriptRoot
 $path = Join-Path ([IO.Path]::GetTempPath()) ('wwm-check-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $path)
-$usedPath = Join-Path $path 'used.txt'
-$sentPath = Join-Path $path 'sent.txt'
-$logPath = Join-Path $path 'diagnostics.log'
+$recordPath = Join-Path $path 'records.json'
 $checks = 0
 function Assert-Check([bool]$ok, [string]$what) {
     if (!$ok) { throw "FAIL $what" }
@@ -28,9 +26,9 @@ function Invoke-Fake([FakeGame]$fake, [int]$method = 1, [string]$interrupt = '')
 try {
     Add-Type -AssemblyName System.Windows.Forms,System.Drawing
     $paths = @('Recognition.cs','Batch.cs','GameWindow.cs','ActiveCodes.cs','tests\Fixture.cs') | ForEach-Object { Join-Path $root $_ }
-    Add-Type -Path $paths -ReferencedAssemblies System.Windows.Forms,System.Drawing
-    . (Join-Path $root 'wwmredeemhelper.ps1') -NoShow -UsedFile $usedPath -SentFile $sentPath -CacheFile (Join-Path $path 'active-cache.txt')
-    $script:diagnosticPath = $logPath
+    Add-Type -Path $paths -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions
+    . (Join-Path $root 'wwmredeemhelper.ps1') -NoShow -RecordFile $recordPath
+    $script:logging = $true
     $launcher = Get-Content -LiteralPath (Join-Path $root 'start.cmd') -Raw
     Assert-Check ($launcher.Contains('%~dp0wwmredeemhelper.ps1')) 'relative launcher path'
     Assert-Check ($form.Text.StartsWith('wwmredeemhelper')) 'project name in title'
@@ -38,6 +36,10 @@ try {
     Assert-Check ([Wwm.GameWindow]::LooksLikeGame('燕云十六声')) 'simplified title'
     Assert-Check ([Wwm.GameWindow]::LooksLikeGame('Where Winds Meet')) 'English title'
     Assert-Check (![Wwm.GameWindow]::LooksLikeGame('Notepad')) 'wrong title'
+    $flags = [Reflection.BindingFlags]"Static,NonPublic"
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Assert-Check ([Wwm.GameWindow].GetMethod("IsElevated",$flags).Invoke($null,@([uint32]$PID)) -eq $admin) "detect own rights"
+    [void][Wwm.GameWindow].GetMethod("CheckRights",$flags).Invoke($null,@([uint32]$PID))
     $native = [Wwm.GameWindow].GetNestedType('Input',[Reflection.BindingFlags]::NonPublic)
     $expected = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
     Assert-Check ([Runtime.InteropServices.Marshal]::SizeOf([type]$native) -eq $expected) 'INPUT layout'
@@ -138,7 +140,6 @@ try {
     Show-Detection ([FakeGame]::Frame(2048,1152,'menu',$true,1)) '2048 × 1152'
     Assert-Check ($status.Text -like '2048*兌換碼箭頭*') 'menu diagnostic'
 
-    # Run the real Windows Forms timer and stop path, still using a fake input target.
     $mode.SelectedIndex = 0
     $fake = [FakeGame]::new()
     $fake.Current = 'Dialog'
@@ -153,6 +154,7 @@ try {
     Assert-Check (!$script:running -and !$timer.Enabled -and $script:index -eq 0 -and $script:batch.Sent -eq 0) 'live timer'
     Assert-Check (($fake.Actions -join ',') -ceq 'focus,paste-OTHER123') 'timer did not confirm'
     Assert-Check (@(Get-Pending).Count -eq 1 -and @(Get-UsedCodes).Count -eq 2) 'fill did not change history'
+    . (Join-Path $root 'tests\records.ps1')
     . (Join-Path $root 'tests\active.ps1')
     . (Join-Path $root 'tests\buttons.ps1')
     Write-Output "$checks checks passed. No real input was sent."
@@ -160,8 +162,6 @@ try {
     if ($null -ne $form) { $form.Dispose() }
     if ($null -ne $timer) { $timer.Dispose() }
     if ($null -ne $fetchTimer) { $fetchTimer.Dispose() }
-    foreach ($item in $usedPath,$sentPath,$logPath) {
-        if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item }
-    }
+    if (Test-Path -LiteralPath $recordPath) { Remove-Item -LiteralPath $recordPath }
     Remove-Item -LiteralPath $path
 }

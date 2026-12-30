@@ -1,5 +1,4 @@
-﻿# Exercise the form's Click events with no desktop input, real hotkeys or game process.
-$mockWindow = [Wwm.TargetWindow]::new([IntPtr]11,123,'燕云十六声')
+﻿$mockWindow = [Wwm.TargetWindow]::new([IntPtr]11,123,'燕云十六声')
 $other = [Wwm.TargetWindow]::new([IntPtr]12,456,'Where Winds Meet Codes - Browser')
 $otherGame = [Wwm.TargetWindow]::new([IntPtr]13,789,'Where Winds Meet')
 Assert-Check ([Wwm.GameWindow]::PickGame(@($other,$mockWindow)).Handle -eq $mockWindow.Handle) 'exact title before focus'
@@ -93,7 +92,6 @@ while (($script:counting -or $script:running) -and $elapsed.ElapsedMilliseconds 
 Assert-Check ($elapsed.ElapsedMilliseconds -ge 5000 -and !$script:counting -and !$script:running -and !$timer.Enabled) 'actual countdown timer'
 Assert-Check (($script:mockGame.Actions -join ',') -eq 'focus,paste-SINGLE123' -and $runBtn.Enabled -and !$stopBtn.Enabled) 'button fill only'
 
-# Simulate the original interruption and a fresh import using the same pending file.
 $skipSent.Checked=$true
 $skipUsed.Checked=$true
 $mode.SelectedIndex=2
@@ -121,5 +119,5 @@ for ($t=0; $script:running -and $t -lt 65000; $t+=80) {
 }
 Assert-Check (!$script:running -and $status.Text -like '*送出 7 組，剩 0 組*Esc 1 次*') 'click mode resumes and recovers'
 Assert-Check ((@((Get-Pending) | Where-Object {$_ -like 'CODE*'}) -join ',') -ceq ($nine -join ',')) 'each sent code pending exactly once'
-$records=Get-Content -LiteralPath $script:diagnosticPath -Raw -Encoding UTF8
+$records=(Read-Records).log -join "`n"
 Assert-Check ($records -like '*batch Esc after item=2*phase=AfterCancel page=Dialog sent=2 remaining=7 esc=1*' -and $records -notmatch 'CODE[1-9]|HELLO[12]') 'batch log includes phase and counts only'

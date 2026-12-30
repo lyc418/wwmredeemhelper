@@ -72,6 +72,10 @@ namespace Wwm {
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int code);
         [DllImport("user32.dll")] static extern uint MapVirtualKey(uint key, uint map);
         [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int length, out int size);
 
         readonly TargetWindow target;
         readonly Rectangle area;
@@ -115,11 +119,31 @@ namespace Wwm {
             return match;
         }
 
+        // Null when Windows denies access, for example because of anti-cheat protection.
+        internal static bool? IsElevated(uint pid) {
+            IntPtr process = OpenProcess(0x1000,false,pid), token = IntPtr.Zero;
+            if (process == IntPtr.Zero) return null;
+            try {
+                int elevated, size;
+                if (!OpenProcessToken(process,8,out token) || !GetTokenInformation(token,20,out elevated,4,out size)) return null;
+                return elevated != 0;
+            } finally {
+                if (token != IntPtr.Zero) CloseHandle(token);
+                CloseHandle(process);
+            }
+        }
+
+        internal static void CheckRights(uint pid) {
+            if (IsElevated(pid) == true && IsElevated((uint)Process.GetCurrentProcess().Id) == false)
+                throw new InvalidOperationException("遊戲以系統管理員身分執行。請關閉本工具，按右鍵選「以系統管理員身分執行」重新開啟。");
+        }
+
         public static bool TryFocus(TargetWindow selected) {
             TargetWindow live = Describe(selected.Handle);
             if (live.Pid == 0 || live.Pid != selected.Pid || !IsWindowVisible(live.Handle) ||
                 live.Pid == (uint)Process.GetCurrentProcess().Id)
                 throw new InvalidOperationException("所選視窗已關閉或重開，請重新選取遊戲視窗。");
+            CheckRights(live.Pid);
             return !IsIconic(live.Handle) && SetForegroundWindow(live.Handle);
         }
 
@@ -129,6 +153,7 @@ namespace Wwm {
                 (selected == null ? !LooksLikeGame(target.Title) :
                 (selected.Handle != target.Handle || selected.Pid != target.Pid)))
                 throw new InvalidOperationException("遊戲不在前景，未執行。請確認選對遊戲視窗，倒數結束前切回遊戲。");
+            CheckRights(target.Pid);
             area = Client();
             if (area.Width < 800 || area.Height < 450)
                 throw new InvalidOperationException("遊戲視窗太小，請放大後重試。");
@@ -182,9 +207,11 @@ namespace Wwm {
             if (!area.Contains(point)) throw new InvalidOperationException("點擊位置超出遊戲範圍。");
             Uncovered(point);
             Point actual;
-            if (!SetCursorPos(point.X,point.Y) || !GetCursorPos(out actual) ||
+            if (!SetCursorPos(point.X,point.Y))
+                throw new InvalidOperationException("Windows 不允許移動游標。請以系統管理員身分執行本工具。");
+            if (!GetCursorPos(out actual) ||
                 Math.Abs(actual.X-point.X)>2 || Math.Abs(actual.Y-point.Y)>2)
-                throw new InvalidOperationException("游標無法移到目標。請使用無邊框或視窗模式。");
+                throw new InvalidOperationException("游標沒有停在目標上。執行時請勿移動滑鼠，並使用無邊框或視窗模式。");
             Uncovered(actual);
             Input down = new Input(), up = new Input();
             down.data.mouse.flags = 2;

@@ -1,23 +1,67 @@
 using System;
 using System.Drawing;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
 using System.Collections.Generic;
 using Wwm;
 
 public sealed class FakeFetch {
-    public List<string> Browsers = new List<string>();
+    public int Attempts;
     public string Progress, Details;
     public bool CancelAfterFirst;
 
-    public ActiveCodes Run(string[] browsers, string first, string second) {
-        return ActiveFetch.RunAttempts(browsers,
-            (browser, attempt) => {
-                Browsers.Add(browser);
-                string html = attempt == 1 ? first : second;
-                if (html == "timeout") throw new TimeoutException();
-                return html;
+    public ActiveCodes Run(string first, string second) {
+        return ActiveFetch.RunAttempts(
+            attempt => {
+                Attempts++;
+                string json = attempt == 1 ? first : second;
+                if (json == "timeout") throw new TimeoutException();
+                return json;
             },
-            () => CancelAfterFirst && Browsers.Count > 0,
+            () => CancelAfterFirst && Attempts > 0,
             message => Progress = message, details => Details = details);
+    }
+}
+
+public sealed class FakeSite : IDisposable {
+    readonly TcpListener listener = new TcpListener(IPAddress.Loopback,0);
+    readonly List<TcpClient> silent = new List<TcpClient>();
+    readonly string[] replies;
+    public readonly string Url;
+    public volatile int Requests;
+
+    // Each reply is "status|body". Status 0 never answers.
+    public FakeSite(params string[] replies) {
+        this.replies = replies;
+        listener.Start();
+        Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/";
+        new Thread(Serve) { IsBackground = true }.Start();
+    }
+    void Serve() {
+        try {
+            while (true) {
+                TcpClient client = listener.AcceptTcpClient();
+                NetworkStream stream = client.GetStream();
+                string head = "";
+                int next;
+                while (!head.EndsWith("\r\n\r\n") && (next = stream.ReadByte()) >= 0) head += (char)next;
+                string[] reply = replies[Math.Min(Requests,replies.Length-1)].Split(new char[]{'|'},2);
+                Requests = Requests + 1;
+                if (reply[0] == "0") { silent.Add(client); continue; }
+                byte[] body = Encoding.UTF8.GetBytes(reply[1]);
+                byte[] start = Encoding.ASCII.GetBytes("HTTP/1.1 " + reply[0] + " Test\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
+                stream.Write(start,0,start.Length);
+                stream.Write(body,0,body.Length);
+                client.Close();
+            }
+        } catch (SocketException) {} catch (System.IO.IOException) {} catch (ObjectDisposedException) {}
+    }
+    public ActiveFetch Fetch() { return new ActiveFetch(Url); }
+    public void Dispose() {
+        listener.Stop();
+        foreach (TcpClient client in silent) client.Close();
     }
 }
 
@@ -76,7 +120,6 @@ public sealed class FakeGame : IGame {
         if (ReturnToMenu) { Current = Page.Settings; Focus = false; Text = ""; }
     }
 
-    // Offline geometric fixtures derived from the two supplied screenshots.
     public static View Frame(int w, int h, string scene, bool centered, float factor) {
         using (Bitmap image = new Bitmap(w,h))
         using (Graphics g = Graphics.FromImage(image)) {

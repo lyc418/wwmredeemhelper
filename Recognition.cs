@@ -16,7 +16,6 @@ namespace Wwm {
                 Math.Abs(Target.Y - other.Target.Y) <= 5;
         }
 
-        // Compare bright text strokes, tolerating a blinking caret. Never treat missing samples as a match.
         public bool SameEntry(View other) {
             if (!Matches(other) || Page != Page.Dialog || Ink <= 12 || other.Ink <= 12 ||
                 Math.Abs(Ink - other.Ink) > 6 || Strokes == null || other.Strokes == null ||
@@ -76,7 +75,6 @@ namespace Wwm {
                 if (bar < 28 || bar > 166 || bar < Light(1250,546) + 10 ||
                     bar < Light(1250,624) + 10 || Light(1010,545) > 115) return false;
 
-                // Round sound icon beside the field, plus both dark-to-light keycaps.
                 int icon = (Light(637,585) + Light(667,585) + Light(652,568) + Light(652,602)) / 4;
                 if (icon < 95 || icon < Light(617,585) + 45) return false;
                 int esc = Math.Max(Light(892,745), Light(932,765));
@@ -85,7 +83,6 @@ namespace Wwm {
                        Math.Min(esc,space) > Light(1006,755) + 48;
             }
 
-            // Count columns containing bright strokes, ignoring the faint placeholder and caret.
             public View Dialog() {
                 View view = new View { Page = Page.Dialog, Target = At(1034,585),
                     Confirm = At(1136,755), Strokes = new ushort[326] };

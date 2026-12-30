@@ -1,5 +1,4 @@
-﻿# Simulate a nine-code queue with an exceptional result on the second code.
-$nine=[string[]]@(1..9 | ForEach-Object { "CODE$_" })
+﻿$nine=[string[]]@(1..9 | ForEach-Object { "CODE$_" })
 foreach ($case in 'normal','rejected','empty','delayed','unknown','different','cancel-fails','race','alt-tab','stop','last','every') {
     $g=[FakeGame]::new()
     $g.Current='Settings'

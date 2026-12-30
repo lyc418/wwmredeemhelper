@@ -1,8 +1,6 @@
 ﻿param(
     [switch]$NoShow,
-    [string]$UsedFile = (Join-Path $PSScriptRoot 'used-codes.txt'),
-    [string]$SentFile = (Join-Path $PSScriptRoot 'sent-codes.txt'),
-    [string]$CacheFile = (Join-Path $PSScriptRoot 'active-cache.txt')
+    [string]$RecordFile = (Join-Path $PSScriptRoot 'wwmredeemhelper.json')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +9,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 try {
     if (-not ('Wwm.Batch' -as [type])) {
         $sources = @('Recognition.cs', 'GameWindow.cs', 'Batch.cs', 'ActiveCodes.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
-        Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -Path $sources
+        Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing,System.Web.Extensions -Path $sources
     }
 } catch {
     if ($NoShow) { throw }
@@ -21,18 +19,15 @@ try {
 
 $script:codes = @()
 $script:index = -1
-$script:diagnosticPath = if (!$NoShow) { Join-Path $PSScriptRoot 'diagnostics.log' }
+$script:logging = !$NoShow
+$script:logLimit = 300
 
 function Write-Diagnostic([string]$Event) {
-    if (!$script:diagnosticPath) { return }
+    if (!$script:logging) { return }
     try {
-        $file = [IO.FileInfo]::new($script:diagnosticPath)
-        $line = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Event" + [Environment]::NewLine
-        if ($file.Exists -and $file.Length -ge 128KB) {
-            [IO.File]::WriteAllText($file.FullName,$line,[Text.Encoding]::UTF8)
-        } else {
-            [IO.File]::AppendAllText($file.FullName,$line,[Text.Encoding]::UTF8)
-        }
+        $records = Read-Records
+        $records.log = @(@($records.log) + "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Event" | Select-Object -Last $script:logLimit)
+        Save-Records $records
     } catch { } # An unwritable log must never interrupt a batch.
 }
 
@@ -56,25 +51,88 @@ function Get-Codes([string]$Text) {
     }
 }
 
-function Get-UsedCodes {
-    if (Test-Path -LiteralPath $UsedFile) { @(Get-Content -LiteralPath $UsedFile -Encoding UTF8 | Where-Object { $_ }) } else { @() }
+function Read-Records {
+    $records = [ordered]@{ used = @(); sent = @(); active = $null; log = @() }
+    if (!(Test-Path -LiteralPath $RecordFile)) { return $records }
+    $text = [IO.File]::ReadAllText($RecordFile)
+    try { $data = ConvertFrom-Json $text } catch { $data = $null }
+    if ($data -isnot [Management.Automation.PSCustomObject]) {
+        throw "紀錄檔 $(Split-Path -Leaf $RecordFile) 內容損壞，程式沒有改動它。請修正內容，或將它改名後重新啟動。"
+    }
+    foreach ($name in 'used','sent','log') { $records[$name] = @($data.$name | Where-Object { $_ }) }
+    if ($data.active) { $records.active = [ordered]@{ date = $data.active.date; codes = @($data.active.codes) } }
+    $records
 }
 
+function Save-Records($Records) {
+    foreach ($name in 'used','sent','log') { $Records[$name] = [string[]]@($Records[$name]) }
+    $temp = "$RecordFile.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($temp,(ConvertTo-Json $Records -Depth 5),[Text.UTF8Encoding]::new($false))
+        for ($try = 1; ; $try++) {
+            try {
+                if ([IO.File]::Exists($RecordFile)) { [IO.File]::Replace($temp,$RecordFile,[NullString]::Value) }
+                else { [IO.File]::Move($temp,$RecordFile) }
+                break
+            } catch {
+                # A virus scanner or sync client may hold the file for a moment.
+                if ($try -ge 5) { throw }
+                Start-Sleep -Milliseconds 40
+            }
+        }
+    } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+}
+
+function Import-OldRecords {
+    if (Test-Path -LiteralPath $RecordFile) { return }
+    $folder = Split-Path -Parent $RecordFile
+    $records = Read-Records
+    foreach ($pair in @('used','used-codes.txt'),@('sent','sent-codes.txt')) {
+        $old = Join-Path $folder $pair[1]
+        if (Test-Path -LiteralPath $old) {
+            $records[$pair[0]] = @([IO.File]::ReadAllLines($old) | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch '^[A-Za-z0-9]{4,}$' })
+        }
+    }
+    $old = Join-Path $folder 'active-cache.txt'
+    if (Test-Path -LiteralPath $old) {
+        try {
+            $data = [Wwm.ActiveCodes]::Load($old)
+            $records.active = [ordered]@{ date = $data.Date; codes = $data.Codes }
+        } catch { }
+    }
+    if ($records.used.Count -or $records.sent.Count -or $records.active) { Save-Records $records }
+}
+
+function Get-UsedCodes { @((Read-Records).used) }
+
 function Add-UsedCode([string]$Code) {
-    if ((Get-UsedCodes) -cnotcontains $Code) { Add-Content -LiteralPath $UsedFile -Value $Code -Encoding UTF8 }
+    $records = Read-Records
+    if ($records.used -cnotcontains $Code) {
+        $records.used += $Code
+        Save-Records $records
+    }
 }
 
 function Get-Pending {
-    if (Test-Path -LiteralPath $SentFile) {
-        $confirmed = @(Get-UsedCodes)
-        Get-Content -LiteralPath $SentFile -Encoding UTF8 | Where-Object { $_ -cmatch '^[A-Za-z0-9]{4,}$' -and $confirmed -cnotcontains $_ }
-    }
+    $records = Read-Records
+    $records.sent | Where-Object { $_ -cmatch '^[A-Za-z0-9]{4,}$' -and $records.used -cnotcontains $_ }
 }
 
 function Add-Sent([string]$Code) {
-    if (!(Test-Path -LiteralPath $SentFile) -or (@(Get-Content -LiteralPath $SentFile -Encoding UTF8) -cnotcontains $Code)) {
-        Add-Content -LiteralPath $SentFile -Value $Code -Encoding UTF8
+    $records = Read-Records
+    if ($records.sent -cnotcontains $Code) {
+        $records.sent += $Code
+        Save-Records $records
     }
+}
+
+try {
+    Import-OldRecords
+    [void](Read-Records)
+} catch {
+    if ($NoShow) { throw }
+    [void][Windows.Forms.MessageBox]::Show($_.Exception.GetBaseException().Message,'無法讀取紀錄檔')
+    exit 1
 }
 
 [Wwm.HotkeyForm]::UseDevicePixels()
@@ -302,10 +360,15 @@ function Set-Running([bool]$Active) {
 }
 
 function Get-ActiveCache {
-    if (Test-Path -LiteralPath $CacheFile -PathType Leaf) {
-        return [Wwm.ActiveCodes]::Load($CacheFile)
-    }
+    $saved = (Read-Records).active
+    if ($saved) { return [Wwm.ActiveCodes]::Restore($saved.date,[string[]]$saved.codes) }
     return [Wwm.ActiveCodes]::Load($SeedFile)
+}
+
+function Save-ActiveCache([Wwm.ActiveCodes]$Data) {
+    $records = Read-Records
+    $records.active = [ordered]@{ date = $Data.Date; codes = $Data.Codes }
+    Save-Records $records
 }
 
 function Import-Active([Wwm.ActiveCodes]$Data, [bool]$Live) {
@@ -317,7 +380,7 @@ function Import-Active([Wwm.ActiveCodes]$Data, [bool]$Live) {
     $summary = "$source $($Data.Date) ｜ Active $n 組，略過 $($n-$queued) 組，佇列 $queued 組。"
     Write-Diagnostic "import $summary"
     if ($Live) {
-        try { $Data.Save($CacheFile) }
+        try { Save-ActiveCache $Data }
         catch {
             Write-Diagnostic "cache write failed $($_.Exception.GetBaseException().GetType().Name)"
             Show-Status "$summary 快取寫入失敗。" $true
@@ -341,7 +404,7 @@ function Start-Fetch {
     try {
         $script:fetch = [Wwm.ActiveFetch]::new()
         Update-Controls
-        Show-Status '正在載入 wwmtools.com 的 Active 清單，點「取消抓取」可中止。'
+        Show-Status '正在從 wwmtools.com 下載 Active 清單，點「取消抓取」可中止。'
         $fetchTimer.Start()
     } catch { Show-Status $_.Exception.GetBaseException().Message $true }
 }
@@ -364,12 +427,11 @@ function Update-Fetch {
         if ($job.Work.IsFaulted) {
             $problem = $job.Work.Exception.GetBaseException()
             Write-Diagnostic "fetch failed $($problem.GetType().Name) $($job.Details)"
-            # Only fill a pristine form. A manual list, review or partially run queue always takes precedence.
             if (!$inputBox.TextLength -and !$script:codes.Count -and !$script:review -and $mode.SelectedIndex -ne 3) {
                 try {
                     $fallback = Get-ActiveCache
                     Import-Active $fallback $false
-                    Show-Status "抓取失敗，已改用$($status.Text) 詳見 diagnostics.log。" $true
+                    Show-Status "抓取失敗，已改用$($status.Text) 原因已寫入紀錄檔。" $true
                     return
                 } catch {
                     Write-Diagnostic "fallback failed $($_.Exception.GetBaseException().GetType().Name)"

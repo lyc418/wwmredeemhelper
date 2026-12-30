@@ -3,6 +3,8 @@ used-codes.txt
 sent-codes.txt
 active-cache.txt
 active-cache.txt.*.tmp
+wwmredeemhelper.json
+wwmredeemhelper.json.*.tmp
 
 # Local build and editor output
 *.zip

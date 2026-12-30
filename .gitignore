@@ -1,0 +1,16 @@
+# User history and downloaded lists
+used-codes.txt
+sent-codes.txt
+active-cache.txt
+active-cache.txt.*.tmp
+
+# Local build and editor output
+*.zip
+*.log
+*.tmp
+*.bak
+.vs/
+bin/
+obj/
+Thumbs.db
+Desktop.ini

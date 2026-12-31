@@ -126,7 +126,8 @@ public sealed class FakeGame : IGame {
             float s = Math.Min(w/2048f,h/1152f) * factor;
             if (centered) g.TranslateTransform(w/2f - 1024*s, h/2f - 576*s);
             g.ScaleTransform(s,s);
-            if (scene == "menu" || scene == "incomplete") {
+            if (scene == "menu" || scene == "incomplete" || scene == "moved") {
+                if (scene == "moved") g.TranslateTransform(-5,3);
                 g.Clear(Color.FromArgb(213,213,224));
                 using (Pen outline = new Pen(Color.Gray,3))
                 using (Pen arrow = new Pen(Color.DimGray,3)) {

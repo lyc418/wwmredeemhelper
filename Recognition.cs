@@ -51,23 +51,41 @@ namespace Wwm {
                 return (c.R * 3 + c.G * 6 + c.B) / 10;
             }
 
-            bool Arrow(int y) {
-                int face = (Light(1091,y-14) + Light(1119,y-14) +
-                            Light(1091,y+14) + Light(1119,y+14)) / 4;
-                if (face < 172 || face < Light(1050,y) + 12) return false;
-                int edge = 255;
-                for (int x = 1080; x <= 1084; x++)
-                    edge = Math.Min(edge, Light(x, y));
-                if (edge > face - 32) return false;
+            int Darkest(int left, int top, int right, int bottom) {
+                int light = 255;
+                for (int y = top; y <= bottom; y++)
+                    for (int x = left; x <= right; x++) light = Math.Min(light, Light(x, y));
+                return light;
+            }
+
+            bool Arrow(int dx, int y) {
+                int face = (Light(1091+dx,y-14) + Light(1119+dx,y-14) +
+                            Light(1091+dx,y+14) + Light(1119+dx,y+14)) / 4;
+                if (face < 172 || face < Light(1050+dx,y) + 12) return false;
+                int border = face - 32;
+                if (Darkest(1080+dx,y,1084+dx,y) > border || Darkest(1123+dx,y,1131+dx,y) > border ||
+                    Darkest(1091+dx,y-25,1091+dx,y-20) > border || Darkest(1091+dx,y+20,1091+dx,y+25) > border) return false;
                 int mark = 0;
-                for (int x = 1096; x <= 1115; x++)
+                for (int x = 1096+dx; x <= 1115+dx; x++)
                     if (Light(x,y) < face - 36 || Light(x,y-3) < face - 36) mark++;
                 return mark >= 2;
             }
 
-            public bool Menu() {
-                return Light(1030,348) >= 122 && Light(1030,348) < 241 &&
-                       Arrow(348) && Arrow(276) && Arrow(419);
+            // The buttons can sit a few pixels off the reference position.
+            public bool Menu(out Point target) {
+                foreach (int dy in new int[] { 0, 3, -3, 6, -6 }) {
+                    for (int i = 0; i <= 20; i++) {
+                        int dx = i % 2 == 0 ? i/2 : -(i+1)/2;
+                        int row = Light(1030+dx,348+dy);
+                        if (row < 122 || row >= 241) continue;
+                        if (Arrow(dx,348+dy) && Arrow(dx,276+dy) && Arrow(dx,419+dy)) {
+                            target = At(1105+dx,348+dy);
+                            return true;
+                        }
+                    }
+                }
+                target = Point.Empty;
+                return false;
             }
 
             public bool Modal() {
@@ -112,7 +130,8 @@ namespace Wwm {
                 if (m.Modal()) return m.Dialog();
                 // Game layouts may anchor the settings rows to the top left or the center.
                 foreach (Samples a in new Samples[] { m, new Samples(bmp,s,0,0), new Samples(bmp,s,left,0), new Samples(bmp,s,0,top) }) {
-                    if (a.Menu()) return new View { Page = Page.Settings, Target = a.At(1105,348) };
+                    Point target;
+                    if (a.Menu(out target)) return new View { Page = Page.Settings, Target = target };
                 }
             }
             return new View();

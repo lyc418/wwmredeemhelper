@@ -56,6 +56,11 @@ try {
         Assert-Check ($v.Page -eq 'Settings' -and [Math]::Abs($v.Target.X-($w/2+81*$s)) -le 4 -and [Math]::Abs($v.Target.Y-($h/2-228*$s)) -le 4) "menu $wh $($v.Page) $($v.Target)"
         $v = [FakeGame]::Frame($w,$h,'menu',$false,1)
         Assert-Check ($v.Page -eq 'Settings' -and [Math]::Abs($v.Target.X-1105*$s) -le 4) "left menu $wh"
+        foreach ($centered in $true,$false) {
+            $v = [FakeGame]::Frame($w,$h,"moved",$centered,1)
+            $x = if ($centered) { $w/2+76*$s } else { 1100*$s }
+            Assert-Check ($v.Page -eq "Settings" -and [Math]::Abs($v.Target.X-$x) -le 6*$s+1) "moved menu $wh $centered $($v.Page) $($v.Target)"
+        }
         $empty = [FakeGame]::Frame($w,$h,'empty',$true,1)
         Assert-Check ($empty.Page -eq 'Dialog' -and $empty.Ink -le 12) "empty $wh"
         $typed = [FakeGame]::Frame($w,$h,'text',$true,1)
